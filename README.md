@@ -38,7 +38,7 @@ o qbt tracker registry | counts [WORD...] [query] [output] | summary --by host|n
 o qbt config init | show | set KEY [VALUE] [--stdin] | edit --cfg_KEY VALUE | export [--jsonl]
 o qbt guard status                       (the status prop as JSON)
 o qbt NOUN get|yank|history ... --target ID   (the standard verbs ochazuke v0 gave every noun; below)
-o qbt catalog | query [--kind qbt.torrent|qbt.category] [WORDS] | capabilities [--json]| query [KIND] [WORDS] | capabilities [--json]
+o qbt catalog | query [--kind qbt.torrent|qbt.category] [WORDS] | capabilities [--json]
 o qbt binding list | check [--json]      (the key rows; check exits 1 on an error)
 o qbt inspect actions|bindings|modes [--json]
 o qbt version (--version) | smoke (--smoke) [--dump] | complete -- WORDS | completion bash|zsh
