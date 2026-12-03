@@ -5,7 +5,7 @@ A family tool for qBittorrent (Web API v2) on the NAS: a credentials test, torre
 ## Install
 
 ```sh
-go build -o ~/bin/o-qbt .
+GOWORK=off go build -ldflags "-X main.Version=v0.3.0" -o ~/bin/o-qbt .   # without -ldflags the version is the build's VCS revision, else dev
 o qbt config init          # writes ~/.config/o-qbt/config.json (mode 600) with an empty pass
 o qbt config set pass      # prompts with echo off; or: printf %s "$PW" | o qbt config set pass --stdin
 o qbt app info             # the credentials test
@@ -35,9 +35,17 @@ o qbt torrents | categories | overview | words | space   (shortcuts)
 o qbt WORD... [--tracker P] [--name P] [--match substring|fuzzy|regex|glob] [query] [output]   (filter words: torrent find)
 o qbt space [free|base|used|headroom|min-free|resume-above|limit|qbt-free] [--bytes]          (guard disk)
 o qbt tracker registry | counts [WORD...] [query] [output] | summary --by host|name
-o qbt config init | show | set KEY [VALUE] [--stdin]
-o qbt catalog
+o qbt config init | show | set KEY [VALUE] [--stdin] | edit --cfg_KEY VALUE | export [--jsonl]
+o qbt guard status                       (the status prop as JSON)
+o qbt NOUN get|yank|history ... --target ID   (the standard verbs ochazuke v0 gave every noun; below)
+o qbt catalog | query [--kind qbt.torrent|qbt.category] [WORDS] | capabilities [--json]
+o qbt binding list | check [--json]      (the key rows; check exits 1 on an error)
+o qbt inspect actions|bindings|modes [--json]
+o qbt version (--version) | smoke (--smoke) [--dump] | complete -- WORDS | completion bash|zsh
+o qbt                                    (at a terminal: the TUI, below)
 ```
+
+Each noun keeps the standard verbs it had under ochazuke v0: `get` (the thing as one object: a torrent's props by `--target HASH`, a category's by `--target category/NAME`, the settings, the guard's status), `list` for config and guard (that one thing as a page), `show` for category, `yank` (the label a host copies: a torrent's or category's name), `history` (always `[]`: the history lives in qBittorrent) and `config edit --cfg_KEY VALUE` (writes as `config set`). The ones a read-only thing cannot take (`create`, `set`, `archive`, `restore`, `duplicate`, `delete` where the noun has no own, `watch`) keep their names and answer why they are unavailable.
 
 Bare noun groups such as `o qbt tracker` (or `o qbt tracker --help`) show their scoped verbs and descriptions without contacting qBittorrent. Shared oden/ochazuke help also supports operation help, such as `o qbt tracker list --help`, with usage and parameter metadata.
 
@@ -56,7 +64,7 @@ The query is qBittorrent's own (`torrents/info`), passed through:
 | `--sort FIELD` | `name size progress dlspeed upspeed eta ratio added_on completed_on status` (server-side; without it the list is by name) |
 | `--reverse`, `--limit N` | reverse the order, keep the first N |
 
-`seeding`, `downloading`, `paused`, `errored` and `stalled` are saved filter rows of the torrent noun (a status condition each; `torrent` rows in a list or the TUI offer them, `collection.filters` in `settings.json` adds or replaces them); the commands `torrent active|seeding|...` are gone, use `torrent list --filter seeding` (qBittorrent's own filter, `active` included) or the filter words (`o qbt seeding`).
+`seeding`, `downloading`, `paused`, `errored` and `stalled` are the torrent noun's saved filters: the filter words that select their states (`seeding fseeding`, `downloading fdownload`, `paused`, `errored`, `stalled`), offered in the catalog's torrent view (`views["qbt.torrent"].filters`) and on the TUI's `g` keys (below); a `torrent.find` row with `"args": {"terms": "WORDS"}` in your `bindings.json` adds another. The commands `torrent active|seeding|...` are gone, use `torrent list --filter seeding` (qBittorrent's own filter, `active` included) or the filter words (`o qbt seeding`).
 
 Output, on `torrent list|export|summary|overview`, the presets, `category list`, `transfer info` and `app info`:
 
@@ -226,6 +234,23 @@ Without a password a check logs `error:no-credentials` and exits 0. Each check, 
 
 It replaces the earlier shell guard (`qbt-guard.sh` on the NAS, driven by `com.unixsuperhero.qbt-guard`).
 
+## TUI
+
+A bare `o qbt` at a terminal opens the TUI (setting `tui.open-at-terminal`, default true; false prints the command list and exits 1 as before). Its lists are tabs: `torrent`, `category`, and the `guard`'s and the settings file's records as lines (`tab`, `shift+tab`). `j`/`k`, `gg`/`G`, `ctrl+d`/`ctrl+u`, `ctrl+f`/`ctrl+b` move; `/` filters the rows (`matchMode`: substring, fuzzy or regex), `esc` clears it; `enter` shows the focused row's fields; `R` reads the rows again; `?` lists the keys active where you are (it moves and filters the same way); `q` quits (`app.quit`).
+
+Every verb is a command a key row can name: the focused row is its `--target` when the verb targets the shown list's noun, the row's `args` are its arguments, and what it prints opens in a window. A verb that asks first (`torrent.delete`) asks in a window (`y`/`n`). The keys are the ochazuke v0 key picker's rows, now scoped to their noun (on the torrent list: `v` show, `M` get, `o` resume, `f` recheck, `p` summary, `b` overview, `e` export, `s` vocabulary, `E` yank, `U` history, `m` list; on the category, guard and config lists their own), and filter words: `a` types them (torrent find), `g d` downloading, `g s` seeding, `g p` paused, `g e` errored, `g t` stalled, `g a` active, `g c` completed, `g i` incomplete, `g A` every torrent.
+
+`~/.config/o-qbt/` (beside `config.json`) holds your `bindings.json` (rows `{scope, mode, keys, command, args, when, hint}` over the defaults; `o qbt binding list` prints them, `binding check` checks them), `themes.json` (a partial theme over the dark default) and `settings.json`:
+
+| Setting | Default | |
+|---|---|---|
+| `tui.open-at-terminal` | `true` | a bare `o qbt` at a terminal opens the TUI |
+| `footer.hints` | `true` | the page's key footer |
+| `help.hints` | `true` | the `?` window's key footer |
+| `matchMode` | `substring` | how `/` filters: `substring`, `fuzzy` or `regex` |
+
+`o qbt config export` prints where the files are and the effective settings (never the password).
+
 ## Register in nabe
 
 ```sh
@@ -234,4 +259,4 @@ MTM_SERVER=default o-nabe extension register o-qbt
 
 ## Development
 
-`gofmt -l . && go vet ./... && go test -race ./... && go run . catalog | head -5`. Tests run against a fake qBittorrent (`fake_test.go`) with an injected `df` and clock; they never reach the NAS. `go test -run Catalog -update` rewrites `testdata/catalog.golden`. oden and ochazuke are required at their tags (`v0.1.0`); an untracked `go.work` (`go work init . && go work use ../oden ../ochazuke`) builds against the sibling checkouts, and `GOWORK=off` builds from the tags as a fresh clone does.
+`gofmt -l . && GOWORK=off go vet ./... && GOWORK=off go test ./... && GOWORK=off go run . --smoke && GOWORK=off go run . binding check`. Tests run against a fake qBittorrent (`fake_test.go`) with an injected `df` and clock; they never reach the NAS, and `--smoke` drives the TUI over a stand-in qBittorrent on a loopback port. `go test -run Catalog -update` rewrites `testdata/catalog.golden`. oden and ochazuke are required at their tags (oden v1.1.0, ochazuke v1.31.0; no `replace`); `GOWORK=off` builds from the tags as a fresh clone does.

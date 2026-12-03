@@ -9,8 +9,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-
-	"ofam.dev/ochazuke"
 )
 
 // Filter words: o qbt avz nyaa completed inactive. Each word belongs to one
@@ -232,22 +230,25 @@ var (
 	stoppedStates   = []string{"stoppedUP", "stoppedDL", "pausedUP", "pausedDL"}
 )
 
-// torrentFilters are the torrent noun's saved filter rows (the adjective
+// torrentFilters are the torrent noun's saved filters (the adjective
 // verbs active, seeding, downloading, paused, errored and stalled of the
 // lexicon's first release were verbs that listed with a fixed filter; a
-// word that picks rows is a saved filter, configuration). Each is a status
-// in the states of the filter word of its name. The activity word (moving
+// word that picks rows is a saved filter, configuration): the catalog's
+// torrent view offers them, and a TUI key row runs torrent find with the
+// word (bindings.json). Each is a status in the states of the filter word
+// of its name; Terms are the filter words that select exactly those
+// states (a plain group and its forced one). The activity word (moving
 // data now) is a speed or a state, an OR a saved filter cannot say; it stays
 // torrent list --filter active.
 var torrentFilters = []struct {
-	Name     string
-	Statuses []string
+	Name, Terms string
+	Statuses    []string
 }{
-	{"downloading", slices.Concat(downloadStates, fDownloadStates)},
-	{"seeding", slices.Concat(seedingStates, fSeedingStates)},
-	{"paused", stoppedStates},
-	{"errored", []string{"error", "missingFiles"}},
-	{"stalled", []string{"stalledUP", "stalledDL"}},
+	{"downloading", "downloading fdownload", slices.Concat(downloadStates, fDownloadStates)},
+	{"seeding", "seeding fseeding", slices.Concat(seedingStates, fSeedingStates)},
+	{"paused", "paused", stoppedStates},
+	{"errored", "errored", []string{"error", "missingFiles"}},
+	{"stalled", "stalled", []string{"stalledUP", "stalledDL"}},
 }
 
 // LiteralStates are qBittorrent's states (Web API v2, versions 4 and 5).
@@ -356,9 +357,9 @@ func keepWords(vocab []FilterWord, keep func(FilterWord) bool) []FilterWord {
 	return out
 }
 
-// MatchModes are --match's modes: ochazuke's (substring, fuzzy, regex),
+// MatchModes are --match's modes: substring, fuzzy, regex (match.go),
 // substr for substring, and glob (path.Match, any case).
-var MatchModes = append(ochazuke.MatchModes(), "substr", "glob")
+var MatchModes = append(append([]string(nil), matchModeNames...), "substr", "glob")
 
 // patternMatcher compiles pattern in mode (substring when ""): whether a
 // text matches it.
@@ -371,16 +372,12 @@ func patternMatcher(mode, pattern string) (func(string) bool, error) {
 		}
 		return func(s string) bool { ok, _ := path.Match(p, strings.ToLower(s)); return ok }, nil
 	case "substr", "":
-		mode = ochazuke.MatchSubstring
+		mode = matchSubstring
 	}
 	if !slices.Contains(MatchModes, mode) {
 		return nil, fmt.Errorf("--match %q: one of %s", mode, strings.Join(MatchModes, ", "))
 	}
-	m := ochazuke.NewMatcher(mode, ochazuke.SearchCaseSmart, pattern)
-	if err := m.Err(); err != nil {
-		return nil, err
-	}
-	return m.Match, nil
+	return newMatcher(mode, pattern)
 }
 
 // selector is one filter term: its category, whether it drops what it

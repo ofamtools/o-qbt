@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"golang.org/x/term"
-	"ofam.dev/ochazuke"
 )
 
 // Config is the tool's settings file, $XDG_CONFIG_HOME/o-qbt/config.json
@@ -328,10 +327,9 @@ func (t *Tool) ConfigSetProps(props map[string]any) (Message, error) {
 
 // configSetVerb is config set: KEY VALUE, or the standard set's props form
 // (what config edit writes through).
-func (t *Tool) configSetVerb(c ochazuke.Ctx) ochazuke.Result {
-	stdin, _ := c.Args["stdin"].(bool)
-	if props, ok := c.Args["props"].(map[string]any); ok && ochazuke.StringArg(c.Args, "key", "") == "" {
-		return t.answer(t.ConfigSetProps(props))
+func (t *Tool) configSetVerb(a verbArgs) (Message, error) {
+	if props, ok := a["props"].(map[string]any); ok && a.str("key") == "" {
+		return t.ConfigSetProps(props)
 	}
-	return t.answer(t.ConfigSet(ochazuke.StringArg(c.Args, "key", ""), ochazuke.StringArg(c.Args, "value", ""), stdin))
+	return t.ConfigSet(a.str("key"), a.str("value"), a.on("stdin"))
 }
