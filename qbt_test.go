@@ -11,11 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"ofam.dev/oden"
+	"slices"
 	"time"
 
-	"ofam.dev/ochazuke"
-	ocli "ofam.dev/ochazuke/cli"
+	"ofam.dev/oden"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/catalog.golden")
@@ -267,6 +266,7 @@ func TestCatalogGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	out = strings.ReplaceAll(out, `"version": "`+Version+`"`, `"version": "VERSION"`)
 	golden := filepath.Join("testdata", "catalog.golden")
 	if *update {
 		if err := os.WriteFile(golden, []byte(out), 0o644); err != nil {
@@ -280,25 +280,14 @@ func TestCatalogGolden(t *testing.T) {
 	if out != string(want) {
 		t.Fatalf("catalog differs from %s (go test -run Catalog -update)", golden)
 	}
-	var doc ocli.CatalogDoc
-	if err := json.Unmarshal([]byte(out), &doc); err != nil {
-		t.Fatal(err)
-	}
-	rows := map[string]string{}
-	for _, n := range doc.Nouns {
-		for _, v := range n.Verbs {
-			if v.Name == "list" {
-				rows[n.Name] = v.Rows
-			}
-		}
-	}
+	// Every list noun is a schema, and its list command lists that kind.
+	m := tool.manifest()
 	for _, noun := range listNouns {
-		if rows[noun] != noun {
-			t.Errorf("%s list declares rows %q", noun, rows[noun])
+		i := slices.IndexFunc(m.Schemas, func(s oden.ExtSchema) bool { return s.Kind == schemaKind(noun) })
+		j := slices.IndexFunc(m.Commands, func(c oden.ExtCommand) bool { return c.ID == schemaKind(noun+".list") })
+		if i < 0 || j < 0 || !slices.Equal(m.Commands[j].Kinds, []string{schemaKind(noun)}) {
+			t.Errorf("%s: schema %d, list command %d", noun, i, j)
 		}
-	}
-	if doc.State != "app.rows" {
-		t.Errorf("state %q", doc.State)
 	}
 }
 
@@ -310,21 +299,19 @@ func TestUnknownWordIsNotFound(t *testing.T) {
 	}
 }
 
-func TestCatalogDeclaresSingularNamespace(t *testing.T) {
-	tool := testTool(t, "http://127.0.0.1:1", "", nil)
-	out, _, err := cli(t, tool, "catalog")
-	if err != nil {
-		t.Fatal(err)
+// TestCatalogUsesTheQbtNamespace: every schema kind and command id is
+// under the qbt namespace a host mounts the catalog under.
+func TestCatalogUsesTheQbtNamespace(t *testing.T) {
+	m := testTool(t, "http://127.0.0.1:1", "", nil).manifest()
+	for _, s := range m.Schemas {
+		if !strings.HasPrefix(s.Kind, Namespace+".") {
+			t.Errorf("schema kind %s", s.Kind)
+		}
 	}
-	var doc ocli.CatalogDoc
-	if err := json.Unmarshal([]byte(out), &doc); err != nil {
-		t.Fatal(err)
-	}
-	if doc.Namespace != "qbt" || ochazuke.DefaultNamespace != "qbt" {
-		t.Fatalf("catalog namespace %q, default %q; want qbt", doc.Namespace, ochazuke.DefaultNamespace)
-	}
-	if got, err := ocli.CatalogNamespace(doc, "o-qbt"); err != nil || got != "qbt" {
-		t.Fatal(got, err)
+	for _, c := range m.Commands {
+		if !strings.HasPrefix(c.ID, Namespace+".") {
+			t.Errorf("command id %s", c.ID)
+		}
 	}
 }
 
@@ -337,5 +324,32 @@ func TestConfigEditWritesProps(t *testing.T) {
 	}
 	if c, _, _, _ := tool.config(); c.SSH != "nas3" {
 		t.Fatalf("ssh %q", c.SSH)
+	}
+}
+
+// query answers the list nouns' rows as extension records; a kind narrows
+// them and words match the label.
+func TestQueryRecords(t *testing.T) {
+	f := newFake(t)
+	tool := testTool(t, f.URL, "good", nil)
+	for _, tc := range []struct {
+		args []string
+		ids  []string
+	}{
+		{[]string{"query", "--kind", "qbt.category"}, []string{"category/movies", "category/tv"}},
+		{[]string{"query", "--kind", "torrent", "alpha"}, []string{"aaa"}},
+	} {
+		out, _, err := cli(t, tool, tc.args...)
+		var res oden.ExtQueryResult
+		if err != nil || json.Unmarshal([]byte(out), &res) != nil {
+			t.Fatalf("%v: %v\n%s", tc.args, err, out)
+		}
+		var ids []string
+		for _, r := range res.Items {
+			ids = append(ids, r.ID)
+		}
+		if !slices.Equal(ids, tc.ids) || res.Total != len(tc.ids) {
+			t.Errorf("%v: %v, want %v", tc.args, ids, tc.ids)
+		}
 	}
 }

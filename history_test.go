@@ -2,58 +2,68 @@ package main
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
-
-	"ofam.dev/ochazuke"
-	ocli "ofam.dev/ochazuke/cli"
 )
 
-// Every verb o-qbt defines declares its history kind (Operation.HistoryKind)
-// rather than leaving it to the default, and the catalog's history is that
-// kind. A new verb without one fails here.
-func TestEveryVerbDeclaresItsHistory(t *testing.T) {
-	tool := testTool(t, "http://127.0.0.1:1", "", nil)
-	out, _, err := cli(t, tool, "catalog")
+// catalogCommands are the catalog's commands by id: their history kind
+// (Meta history, also a tag) and tags.
+func catalogCommands(t *testing.T) map[string][]string {
+	t.Helper()
+	out, _, err := cli(t, testTool(t, "http://127.0.0.1:1", "", nil), "catalog")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var doc ocli.CatalogDoc
+	var doc struct {
+		Commands []struct {
+			ID   string         `json:"id"`
+			Tags []string       `json:"tags"`
+			Meta map[string]any `json:"meta"`
+		} `json:"commands"`
+	}
 	if err := json.Unmarshal([]byte(out), &doc); err != nil {
 		t.Fatal(err)
 	}
-	framework := ochazuke.NewRuntime().Operations
-	ops := tool.shell().Runtime.Operations
-	n := 0
-	for _, noun := range doc.Nouns {
-		for _, v := range noun.Verbs {
-			key := noun.Name + "." + v.Name
-			if _, ok := framework.Find(ochazuke.Key(key)); ok {
-				continue
-			}
-			n++
-			op := ops.At(ochazuke.Key(key))
-			if v.History == "" || op.HistoryKind == "" || v.History != op.HistoryKind {
-				t.Errorf("catalog verb %s: history %q, declared %q", key, v.History, op.HistoryKind)
-			}
+	got := map[string][]string{}
+	for _, c := range doc.Commands {
+		h, _ := c.Meta["history"].(string)
+		got[c.ID] = append([]string{h}, c.Tags...)
+	}
+	return got
+}
+
+// Every verb o-qbt defines declares its history kind (fetch, change or
+// action: what a host records when it runs it), and the catalog carries it
+// on the command (Meta history, and as its tag). A new verb without one
+// fails here.
+func TestEveryVerbDeclaresItsHistory(t *testing.T) {
+	got := catalogCommands(t)
+	for id, kinds := range got {
+		if h := kinds[0]; !slices.Contains([]string{historyFetch, historyChange, historyAction}, h) || !slices.Contains(kinds[1:], h) {
+			t.Errorf("catalog command %s: history %q, tags %v", id, h, kinds[1:])
 		}
 	}
-	if n < 30 {
-		t.Fatalf("the catalog has %d o-qbt verbs, want every one", n)
+	if n := len(testTool(t, "http://127.0.0.1:1", "", nil).verbs()); len(got) != n || n < 30 {
+		t.Fatalf("the catalog has %d commands, the verbs %d; want every one", len(got), n)
 	}
 }
 
 // A spot check of the kinds: reads are fetches, verbs that act on
-// qBittorrent, the guard or a file are changes.
+// qBittorrent, the guard or a file are changes; torrent delete is
+// destructive.
 func TestVerbHistoryKinds(t *testing.T) {
-	ops := testTool(t, "http://127.0.0.1:1", "", nil).shell().Runtime.Operations
+	got := catalogCommands(t)
 	for key, want := range map[string]string{
-		"app.rows": ochazuke.HistoryFetch, "torrent.list": ochazuke.HistoryFetch,
-		"tracker.hosts": ochazuke.HistoryFetch, "guard.show": ochazuke.HistoryFetch, "config.show": ochazuke.HistoryFetch,
-		"torrent.pause": ochazuke.HistoryChange, "torrent.delete": ochazuke.HistoryChange, "torrent.export": ochazuke.HistoryChange,
-		"guard.check": ochazuke.HistoryChange, "transfer.limit": ochazuke.HistoryChange, "config.set": ochazuke.HistoryChange,
+		"app.rows": historyFetch, "torrent.list": historyFetch,
+		"tracker.hosts": historyFetch, "guard.show": historyFetch, "config.show": historyFetch,
+		"torrent.pause": historyChange, "torrent.delete": historyChange, "torrent.export": historyChange,
+		"guard.check": historyChange, "transfer.limit": historyChange, "config.set": historyChange,
 	} {
-		if got := ops.At(ochazuke.Key(key)).HistoryKind; got != want {
-			t.Errorf("%s: %q, want %q", key, got, want)
+		if kinds := got[Namespace+"."+key]; len(kinds) == 0 || kinds[0] != want {
+			t.Errorf("%s: %v, want %q", key, kinds, want)
 		}
+	}
+	if !slices.Contains(got[Namespace+".torrent.delete"], "destructive") {
+		t.Errorf("torrent.delete is not tagged destructive: %v", got[Namespace+".torrent.delete"])
 	}
 }

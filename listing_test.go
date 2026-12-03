@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"ofam.dev/ochazuke"
+	"slices"
+
+	"ofam.dev/ochazuke/core"
 )
 
 // golden compares got with testdata/NAME (rewritten with -update).
@@ -183,25 +185,37 @@ func TestSummaryAndOverviewGolden(t *testing.T) {
 }
 
 // The adjectives that were torrent verbs (seeding, downloading, paused,
-// errored, stalled) are the torrent noun's saved filter rows, and the verbs
-// are gone; the filter option still takes the words.
+// errored, stalled) are the torrent noun's saved filters, and the verbs are
+// gone: each is a filter word selecting its states, the catalog's torrent
+// view offers it, and a TUI key row runs torrent find with it.
 func TestAdjectivesAreSavedFilters(t *testing.T) {
-	f := newFake(t)
-	tool := testTool(t, f.URL, "good", nil)
-	r := tool.shell().Runtime
-	rows, err := r.SavedFilters("", "torrent")
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := map[string]bool{}
-	for _, f := range rows {
-		got[f.Name] = len(f.Conditions) == 1 && f.Conditions[0].Prop == "status"
-	}
+	tool := testTool(t, "http://127.0.0.1:1", "", nil)
+	vocab := Vocabulary(DefaultTrackers)
+	view, _ := tool.manifest().Views[schemaKind("torrent")].(map[string]any)
+	offered, _ := view["filters"].([]savedFilter)
 	for _, f := range torrentFilters {
-		if !got[f.Name] {
-			t.Errorf("no saved filter row %q on a status condition: %v", f.Name, got)
+		var states []string
+		for _, word := range strings.Fields(f.Terms) {
+			w, err := resolveWord(word, vocab)
+			if err != nil || w.Category != "status" {
+				t.Errorf("%s: word %s: %+v, %v", f.Name, word, w, err)
+			}
+			states = append(states, w.Selects...)
 		}
-		if _, ok := r.Operations.Find(ochazuke.Key("qbt.torrent." + f.Name)); ok {
+		slices.Sort(states)
+		want := slices.Sorted(slices.Values(f.Statuses))
+		if !slices.Equal(states, want) {
+			t.Errorf("%s: %q selects %v, want %v", f.Name, f.Terms, states, want)
+		}
+		if !slices.ContainsFunc(offered, func(o savedFilter) bool { return o.Name == f.Name && o.Terms == f.Terms }) {
+			t.Errorf("%s: not in the catalog's torrent filters %v", f.Name, offered)
+		}
+		if !slices.ContainsFunc(defaultBindings(), func(b core.Binding) bool {
+			return b.Scope == "torrent" && b.Command == "torrent.find" && b.Args["terms"] == f.Terms
+		}) {
+			t.Errorf("%s: no torrent.find key row", f.Name)
+		}
+		if tool.verbOf("torrent", f.Name) != nil {
 			t.Errorf("torrent %s is still a verb", f.Name)
 		}
 	}
